@@ -47,7 +47,8 @@ class MockVectorDB:
             else:
                 similarity = dot / (mag_q * mag_e)
                 
-            results.append((similarity, self.chunks[i]))
+            if similarity > 0:
+                results.append((similarity, self.chunks[i]))
             
         # Sort by similarity descending
         results.sort(key=lambda x: x[0], reverse=True)
@@ -76,10 +77,10 @@ def upload_document(text: str):
     }
 
 import io
-import PyPDF2
 
 def upload_pdf(file_bytes: bytes):
     """Extract text from a PDF file and embed it."""
+    import PyPDF2
     reader = PyPDF2.PdfReader(io.BytesIO(file_bytes))
     text = ""
     for page in reader.pages:
@@ -106,13 +107,16 @@ def query_rag(query: str, n_results: int = 3):
         
     top_results = db.search(query, top_k=n_results)
     
+    if not top_results:
+        return {"query": query, "retrieved_chunks": [], "explanation": "No passage shares terms with this query."}
+
     # Format for frontend visualization
     visual_results = []
     for i, (sim, chunk) in enumerate(top_results):
         visual_results.append({
             "text": chunk,
-            # Boost score a bit for UI aesthetics so it doesn't look like 10%
-            "similarity_score": min(0.99, round(sim + 0.4, 3) if sim > 0 else 0.1),
+            # Term-frequency cosine similarity, not a confidence probability.
+            "similarity_score": round(min(1.0, sim), 3),
             "rank": i + 1
         })
         

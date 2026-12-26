@@ -1,63 +1,36 @@
-#!/bin/bash
-
-# PromptQuest V3 Startup Script
-
-echo "🧹 Cleaning up existing PromptQuest processes..."
-pkill -f "uvicorn main:app" || true
-pkill -f "vite" || true
-pkill -f "ollama serve" || true
-sleep 2 # wait for ports to free up
-
-echo "🤖 Starting Ollama Server..."
-# Check if Ollama is installed
-if ! command -v ollama &> /dev/null; then
-    echo "⚠️  Ollama not found. Please install it from: https://ollama.ai"
-    echo "   After installation, run: ollama pull llama3.2"
-else
-    # Start Ollama server in background
-    ollama serve > ollama.log 2>&1 &
-    OLLAMA_PID=$!
-    echo "   Ollama server started (PID: $OLLAMA_PID)"
-    sleep 3 # give Ollama time to start
-    
-    # Check if a model is available
-    if ollama list | grep -q "llama"; then
-        echo "   ✅ Ollama models found"
-    else
-        echo "   📥 No models found. Pulling llama3.2..."
-        ollama pull llama3.2
-    fi
+#!/usr/bin/env bash
+# Local, single-user development only. Never kill unrelated processes.
+set -eu
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PIDS=()
+cleanup() {
+  if (( ${#PIDS[@]} )); then
+    kill "${PIDS[@]}" 2>/dev/null || true
+    wait "${PIDS[@]}" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+PYTHON="${PYTHON:-python3}"
+if [ -x "$ROOT/backend/venv/bin/python" ]; then
+  PYTHON="$ROOT/backend/venv/bin/python"
 fi
-
-echo "🚀 Starting Backend (FastAPI)..."
-cd backend
-# Attempt to activate virtual environment if it exists
-if [ -d "venv" ]; then
-    source venv/bin/activate
-fi
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload &
-BACKEND_PID=$!
-cd ..
-
-echo "🚀 Starting Frontend (React/Vite)..."
-cd frontend
-npm run dev -- --host &
-FRONTEND_PID=$!
-cd ..
-
-echo ""
-echo "==========================================================="
-echo "✅ Application started successfully!"
-echo "   Ollama:   http://localhost:11434 (AI Server)"
-echo "   Backend:  http://localhost:8000"
-echo "   Frontend: http://localhost:5173"
-echo "   API Docs: http://localhost:8000/docs"
-echo "==========================================================="
-echo "⚠️  Press Ctrl+C to stop all servers safely."
-echo "==========================================================="
-
-# Trap Ctrl+C (SIGINT) and SIGTERM to kill all servers cleanly when exited
-trap "echo -e '\n🛑 Stopping PromptQuest servers...'; kill $BACKEND_PID $FRONTEND_PID $OLLAMA_PID 2>/dev/null; exit 0" SIGINT SIGTERM
-
-# Keep script running to maintain trap focus
-wait $BACKEND_PID $FRONTEND_PID
+command -v "$PYTHON" >/dev/null || { echo "Install Python and backend dependencies first."; exit 1; }
+command -v node >/dev/null || { echo "Install Node.js and npm first."; exit 1; }
+[ -d "$ROOT/frontend/node_modules" ] || { echo "Run npm ci in frontend/ first."; exit 1; }
+"$PYTHON" -c 'import fastapi, uvicorn, sqlalchemy, aiosqlite, PyPDF2' || { echo "Install backend requirements first."; exit 1; }
+echo "Local-only sandbox. Do not use real student data. Optional Ollama must be started by you."
+(
+  cd "$ROOT/backend"
+  exec "$PYTHON" -m uvicorn main:app --host 127.0.0.1 --port 8000
+) & PIDS+=("$!")
+(
+  cd "$ROOT/frontend"
+  exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
+) & PIDS+=("$!")
+echo "Starting http://127.0.0.1:5173 (frontend) and http://127.0.0.1:8000/health (backend)."
+# Exit if either service stops; trap cleans up only this launcher's jobs.
+while kill -0 "${PIDS[0]}" 2>/dev/null && kill -0 "${PIDS[1]}" 2>/dev/null; do sleep 1; done
+echo "A service stopped; check the logs above." >&2
+exit 1

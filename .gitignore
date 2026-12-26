@@ -18,3 +18,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 npm-debug.log*
+
+# Local sandbox state and logs (historical tracked files are not deleted)
+backend/promptquest.local.db*
+backend/venv/
+*.log
